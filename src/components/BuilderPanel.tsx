@@ -107,12 +107,17 @@ export function BuilderPanel({
               <span className="text-[11px] font-semibold uppercase tracking-wide text-[#6b6e66]">
                 QTY
               </span>
-              <div className="flex items-center rounded-xl border border-[#e5e0d4] bg-[#f1ede3] p-0.5">
+              <div
+                role="group"
+                aria-label="Plate quantity"
+                className="flex items-center rounded-xl border border-[#e5e0d4] bg-[#f1ede3] p-0.5"
+              >
                 {[1, 2, 3].map((q) => (
                   <button
                     key={q}
                     type="button"
                     aria-label={`Set item quantity ${q}`}
+                    aria-pressed={quantity === q}
                     onClick={() => onChangeQuantity(q)}
                     className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
                       quantity === q
@@ -168,6 +173,7 @@ export function BuilderPanel({
               <button
                 key={`pill-${group.id}`}
                 type="button"
+                aria-controls={`group-${group.id}`}
                 onClick={() => {
                   document
                     .getElementById(`group-${group.id}`)
@@ -314,7 +320,11 @@ export function BuilderPanel({
                         )}
                       </div>
 
-                      <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-[#efeae0] bg-[#faf8f3] p-1">
+                      <div
+                        role="group"
+                        aria-label={`${option.name} quantity controls`}
+                        className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-[#efeae0] bg-[#faf8f3] p-1"
+                      >
                         <button
                           type="button"
                           aria-label={`Decrease ${option.name}`}
@@ -326,6 +336,7 @@ export function BuilderPanel({
                         </button>
                         <span
                           data-testid={`qty-${option.id}`}
+                          aria-live="polite"
                           className="text-sm font-bold text-[#14452f]"
                         >
                           {qty}

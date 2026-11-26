@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { CloseIcon } from './Icons';
 import {
   askSalesAssistant,
@@ -45,10 +45,25 @@ export function SalesAssistant({
   const [internalOpen, setInternalOpen] = useState(defaultOpen);
   const isOpen = controlledOpen !== undefined ? controlledOpen : internalOpen;
 
-  const setOpen = (next: boolean) => {
-    setInternalOpen(next);
-    onToggleOpen?.(next);
-  };
+  const setOpen = useCallback(
+    (next: boolean) => {
+      setInternalOpen(next);
+      onToggleOpen?.(next);
+    },
+    [onToggleOpen],
+  );
+
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    inputRef.current?.focus();
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, setOpen]);
 
   const [input, setInput] = useState('');
   const [messages, setMessages] = useState<UiChatMessage[]>([]);
@@ -173,6 +188,7 @@ export function SalesAssistant({
 
             <div
               data-testid="assistant-messages"
+              aria-live="polite"
               className="flex-1 space-y-3 overflow-y-auto p-5"
             >
               {messages.length === 0 ? (
@@ -219,6 +235,7 @@ export function SalesAssistant({
               className="flex gap-2 border-t border-[#e5e0d4] bg-white p-4"
             >
               <input
+                ref={inputRef}
                 type="text"
                 aria-label="Ask Sales Assistant"
                 value={input}
@@ -229,6 +246,7 @@ export function SalesAssistant({
               <button
                 type="submit"
                 disabled={isLoading || input.trim().length === 0}
+                aria-busy={isLoading}
                 className="shrink-0 rounded-xl bg-[#14452f] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0e3423] disabled:cursor-not-allowed disabled:bg-[#dfd8c8] disabled:text-[#7c786e]"
               >
                 Send

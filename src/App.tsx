@@ -86,6 +86,13 @@ export function App({ askAssistantFn }: AppProps = {}) {
 
   return (
     <div className="min-h-screen bg-[#f6f3eb] pb-20 text-[#171a16]">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-xl focus:bg-[#14452f] focus:px-4 focus:py-2 focus:text-xs focus:font-semibold focus:text-white focus:shadow-lg"
+      >
+        Skip to main content
+      </a>
+
       <header className="sticky top-0 z-30 border-b border-[#e5e0d4] bg-[#fbf9f3]/95 backdrop-blur-xs">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <div className="flex items-center gap-3">
@@ -105,9 +112,13 @@ export function App({ askAssistantFn }: AppProps = {}) {
             </div>
           </div>
 
-          <div className="flex items-center rounded-xl border border-[#e5e0d4] bg-[#f1ede3] p-0.5">
+          <nav
+            aria-label="Primary views"
+            className="flex items-center rounded-xl border border-[#e5e0d4] bg-[#f1ede3] p-0.5"
+          >
             <button
               type="button"
+              aria-current={activePage === 'builder' ? 'page' : undefined}
               onClick={() => setActivePage('builder')}
               className={`rounded-lg px-3 py-1 text-xs font-semibold transition ${
                 activePage === 'builder'
@@ -120,6 +131,7 @@ export function App({ askAssistantFn }: AppProps = {}) {
             <button
               type="button"
               aria-label={`Order History (${server.orders.length})`}
+              aria-current={activePage === 'orders' ? 'page' : undefined}
               onClick={() => setActivePage('orders')}
               className={`rounded-lg px-3 py-1 text-xs font-semibold transition ${
                 activePage === 'orders'
@@ -129,7 +141,7 @@ export function App({ askAssistantFn }: AppProps = {}) {
             >
               Orders ({server.orders.length})
             </button>
-          </div>
+          </nav>
 
           <div className="flex items-center gap-2.5">
             <div className="hidden items-center gap-2 rounded-full border border-[#e5e0d4] bg-white px-3 py-1 text-[11px] text-[#6b6e66] sm:flex">
@@ -160,7 +172,11 @@ export function App({ askAssistantFn }: AppProps = {}) {
       </header>
 
       {activePage === 'builder' ? (
-        <main className="mx-auto grid max-w-6xl items-start gap-6 px-4 py-6 sm:px-6 lg:grid-cols-12">
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="mx-auto grid max-w-6xl items-start gap-6 px-4 py-6 outline-none sm:px-6 lg:grid-cols-12"
+        >
           <div className="lg:col-span-7">
             <BuilderPanel
               menu={server.menu}
@@ -216,7 +232,11 @@ export function App({ askAssistantFn }: AppProps = {}) {
           </div>
         </main>
       ) : (
-        <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="mx-auto max-w-6xl px-4 py-6 outline-none sm:px-6"
+        >
           <OrdersPage orders={server.orders} serverNowMs={serverNowMs} />
         </main>
       )}

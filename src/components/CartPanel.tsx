@@ -270,6 +270,7 @@ export function CartPanel({
             <button
               type="button"
               disabled={activeCount === 0 || isCheckingOut}
+              aria-busy={isCheckingOut}
               onClick={onCheckout}
               className="shrink-0 rounded-xl bg-[#14452f] px-5 py-2 text-sm font-semibold text-white shadow-xs hover:bg-[#0e3423] disabled:cursor-not-allowed disabled:bg-[#dfd8c8] disabled:text-[#7c786e]"
             >
@@ -286,6 +287,8 @@ export function CartPanel({
 
         {lastOrder && (
           <div
+            role="status"
+            aria-live="polite"
             data-testid="order-confirmation"
             className="rounded-xl border border-[#14452f]/20 bg-[#e6f0eb] p-3 text-xs text-[#14452f]"
           >

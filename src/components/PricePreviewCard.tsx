@@ -347,6 +347,7 @@ export function PricePreviewCard({
           <button
             type="button"
             disabled={isBlocked}
+            aria-busy={isSubmitting}
             onClick={editingItemId && expiredWhileEditing ? onReaddExpiredEdit : onSubmit}
             className="w-full rounded-xl bg-[#14452f] px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-[#0e3423] disabled:cursor-not-allowed disabled:bg-[#dfd8c8] disabled:text-[#7c786e]"
           >
@@ -371,7 +372,10 @@ export function PricePreviewCard({
             Plate Price Preview
           </h2>
           {isLoading && (
-            <span className="rounded-full bg-[#e6f0eb] px-2.5 py-0.5 text-[11px] font-semibold text-[#14452f]">
+            <span
+              aria-live="polite"
+              className="rounded-full bg-[#e6f0eb] px-2.5 py-0.5 text-[11px] font-semibold text-[#14452f]"
+            >
               Updating price...
             </span>
           )}
