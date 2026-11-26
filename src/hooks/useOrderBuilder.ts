@@ -1,49 +1,21 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   checkoutApi,
   editCartItemApi,
-  fetchMenuSnapshot,
-  fetchOrdersList,
   removeCartItemApi,
   reserveCartItemApi,
-  type CartMutationResponse,
 } from '../api/orderApi';
-import { validate } from '../engines/rulesEngine';
 import { evaluateStock } from '../engines/stockEngine';
 import type {
   CartItemReservation,
   GroupId,
-  IngredientId,
-  ItemConfig,
   MenuFixture,
   OptionId,
   StoredOrder,
 } from '../types/domain';
-import {
-  computePoolAfterSold,
-  createEmptyConfig,
-  loadDraft,
-  nextIdempotencyKey,
-  normalizeConfig,
-  saveDraft,
-} from '../utils/builderDraft';
-
-interface ServerState {
-  menu: MenuFixture | null;
-  poolStock: Record<IngredientId, number>;
-  cartItems: CartItemReservation[];
-  orders: StoredOrder[];
-  version: number;
-  clockOffset: number;
-  nowMs: number;
-  loadError: string | null;
-}
-
-interface DraftState {
-  config: ItemConfig;
-  quantity: number;
-  editingItemId: string | null;
-}
+import { computePoolAfterSold, nextIdempotencyKey } from '../utils/builderDraft';
+import { useBuilderDraft } from './useBuilderDraft';
+import { useServerCart } from './useServerCart';
 
 interface UiState {
   couponCode: string;
@@ -55,22 +27,35 @@ interface UiState {
   lastOrder: StoredOrder | null;
 }
 
+/**
+ * Coordinates server cart state, builder draft/validation, and idempotent
+ * cart & checkout mutations with 409 Conflict recovery.
+ */
 export function useOrderBuilder() {
-  const [server, setServer] = useState<ServerState>(() => ({
-    menu: null,
-    poolStock: {},
-    cartItems: [],
-    orders: [],
-    version: 1,
-    clockOffset: 0,
-    nowMs: Date.now(),
-    loadError: null,
-  }));
-  const [draft, setDraft] = useState<DraftState>({
-    config: {},
-    quantity: 1,
-    editingItemId: null,
+  const hydrateDraftRef = useRef<
+    ((menu: MenuFixture, cartItems: CartItemReservation[]) => void) | null
+  >(null);
+
+  const {
+    server,
+    serverNowMs,
+    syncServerTime,
+    syncFromResponse,
+    markItemExpired,
+  } = useServerCart((menu, cartItems) => {
+    hydrateDraftRef.current?.(menu, cartItems);
   });
+
+  const builder = useBuilderDraft(
+    server.menu,
+    server.poolStock,
+    server.cartItems,
+  );
+
+  useEffect(() => {
+    hydrateDraftRef.current = builder.hydrateDraft;
+  }, [builder.hydrateDraft]);
+
   const [ui, setUi] = useState<UiState>({
     couponCode: '',
     paymentMethod: 'card',
@@ -84,186 +69,43 @@ export function useOrderBuilder() {
   const builderIdempRef = useRef<string | null>(null);
   const checkoutIdempRef = useRef<string | null>(null);
 
-  const syncServerTime = useCallback((serverTimeIso: string) => {
-    const serverMs = Date.parse(serverTimeIso);
-    if (Number.isNaN(serverMs)) return;
-    const now = Date.now();
-    setServer((s) => ({ ...s, clockOffset: serverMs - now, nowMs: now }));
-  }, []);
-
-  const syncFromResponse = useCallback(
-    (menu: MenuFixture, data: CartMutationResponse, newOrder?: StoredOrder) => {
-      const now = Date.now();
-      const serverMs = data.serverTime ? Date.parse(data.serverTime) : NaN;
-      setServer((s) => {
-        const hasSnapshot =
-          data.cartItems &&
-          data.remainingStock &&
-          typeof data.version === 'number';
-        const orders =
-          newOrder && !s.orders.some((o) => o.id === newOrder.id)
-            ? [...s.orders, newOrder]
-            : s.orders;
-        return {
-          ...s,
-          nowMs: now,
-          clockOffset: Number.isNaN(serverMs) ? s.clockOffset : serverMs - now,
-          poolStock: hasSnapshot
-            ? computePoolAfterSold(data.remainingStock!, data.cartItems!, menu)
-            : s.poolStock,
-          cartItems: hasSnapshot ? data.cartItems! : s.cartItems,
-          version: hasSnapshot ? data.version! : s.version,
-          orders,
-        };
-      });
-    },
-    [],
-  );
-
-  useEffect(() => {
-    let cancelled = false;
-    async function init() {
-      try {
-        const [menuRes, ordersRes] = await Promise.all([
-          fetchMenuSnapshot(),
-          fetchOrdersList(),
-        ]);
-        if (cancelled) return;
-        const { menu, remainingStock, cartItems, version, serverTime } =
-          menuRes.data;
-        const now = Date.now();
-        const serverMs = Date.parse(serverTime);
-        setServer({
-          menu,
-          poolStock: computePoolAfterSold(remainingStock, cartItems, menu),
-          cartItems,
-          orders: ordersRes.ok ? (ordersRes.data.orders ?? []) : [],
-          version,
-          clockOffset: Number.isNaN(serverMs) ? 0 : serverMs - now,
-          nowMs: now,
-          loadError: null,
-        });
-
-        const saved = loadDraft();
-        setDraft(
-          saved
-            ? {
-                config: normalizeConfig(saved.config, menu),
-                quantity: saved.quantity,
-                editingItemId:
-                  saved.editingItemId &&
-                  cartItems.some((i) => i.id === saved.editingItemId)
-                    ? saved.editingItemId
-                    : null,
-              }
-            : { config: createEmptyConfig(menu), quantity: 1, editingItemId: null },
-        );
-      } catch {
-        if (!cancelled) {
-          setServer((s) => ({ ...s, loadError: 'Failed to load breakfast menu.' }));
-        }
-      }
-    }
-    void init();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  useEffect(() => {
-    if (server.menu) saveDraft(draft);
-  }, [server.menu, draft]);
-
-  useEffect(() => {
-    const id = window.setInterval(() => {
-      const now = Date.now();
-      setServer((s) => {
-        const srvNow = now + s.clockOffset;
-        const expired = s.cartItems.some(
-          (i) => i.status === 'active' && Date.parse(i.expiresAt) <= srvNow,
-        );
-        return {
-          ...s,
-          nowMs: now,
-          cartItems: expired
-            ? s.cartItems.map((i) =>
-                i.status === 'active' && Date.parse(i.expiresAt) <= srvNow
-                  ? { ...i, status: 'expired' }
-                  : i,
-              )
-            : s.cartItems,
-        };
-      });
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, []);
-
-  const serverNowMs = server.nowMs + server.clockOffset;
-  const editingItem = useMemo(
-    () => server.cartItems.find((i) => i.id === draft.editingItemId) ?? null,
-    [server.cartItems, draft.editingItemId],
-  );
-  const expiredWhileEditing =
-    draft.editingItemId !== null &&
-    (editingItem === null || editingItem.status === 'expired');
-
-  const violations = useMemo(
-    () =>
-      server.menu
-        ? validate(draft.config, server.menu.groups, server.menu.rules)
-        : [],
-    [server.menu, draft.config],
-  );
-
-  const stockResult = useMemo(
-    () =>
-      server.menu
-        ? evaluateStock(
-            server.poolStock,
-            server.cartItems,
-            draft.config,
-            draft.quantity,
-            server.menu.groups,
-            draft.editingItemId && !expiredWhileEditing
-              ? draft.editingItemId
-              : undefined,
-          )
-        : {
-            isAvailable: true,
-            maxAddablePerOption: {},
-            shortages: [],
-            shortageMessage: null,
-          },
-    [server.menu, server.poolStock, server.cartItems, draft, expiredWhileEditing],
-  );
+  const {
+    draft,
+    expiredWhileEditing,
+    violations,
+    stockResult,
+    changeOptionQty: updateDraftOption,
+    changeQuantity: updateDraftQuantity,
+    resetBuilder: clearDraft,
+    startEditItem,
+    clearEditingId,
+  } = builder;
 
   const changeOptionQty = useCallback(
     (groupId: GroupId, optionId: OptionId, delta: number) => {
       builderIdempRef.current = null;
-      setDraft((d) => {
-        const group = { ...(d.config[groupId] ?? {}) };
-        const nextQty = Math.max(0, (group[optionId] ?? 0) + delta);
-        if (nextQty === 0) delete group[optionId];
-        else group[optionId] = nextQty;
-        return { ...d, config: { ...d.config, [groupId]: group } };
-      });
+      updateDraftOption(groupId, optionId, delta);
     },
-    [],
+    [updateDraftOption],
+  );
+
+  const changeQuantity = useCallback(
+    (quantity: number) => {
+      builderIdempRef.current = null;
+      updateDraftQuantity(quantity);
+    },
+    [updateDraftQuantity],
   );
 
   const resetBuilder = useCallback(() => {
-    if (!server.menu) return;
     builderIdempRef.current = null;
-    setDraft({
-      config: createEmptyConfig(server.menu),
-      quantity: 1,
-      editingItemId: null,
-    });
-  }, [server.menu]);
+    clearDraft();
+  }, [clearDraft]);
 
   const reserveNewItem = useCallback(async () => {
     const menu = server.menu;
     if (!menu || ui.isSubmittingBuilder) return;
+
     setUi((u) => ({ ...u, isSubmittingBuilder: true, conflictMessage: null }));
     builderIdempRef.current ??= nextIdempotencyKey();
 
@@ -278,7 +120,7 @@ export function useOrderBuilder() {
 
       if (status === 409 && data.cartItems && data.remainingStock) {
         builderIdempRef.current = null;
-        const evalRes = evaluateStock(
+        const latestEval = evaluateStock(
           computePoolAfterSold(data.remainingStock, data.cartItems, menu),
           data.cartItems,
           draft.config,
@@ -287,8 +129,8 @@ export function useOrderBuilder() {
         );
         setUi((u) => ({
           ...u,
-          conflictMessage: evalRes.shortageMessage
-            ? `Cart updated in another tab. ${evalRes.shortageMessage}`
+          conflictMessage: latestEval.shortageMessage
+            ? `Cart updated in another tab. ${latestEval.shortageMessage}`
             : 'Cart updated in another tab. Latest stock and reservations synced.',
         }));
         return;
@@ -296,7 +138,7 @@ export function useOrderBuilder() {
 
       if (ok) {
         builderIdempRef.current = null;
-        resetBuilder();
+        clearDraft();
         setUi((u) => ({ ...u, lastOrder: null }));
       } else {
         setUi((u) => ({
@@ -307,7 +149,7 @@ export function useOrderBuilder() {
     } finally {
       setUi((u) => ({ ...u, isSubmittingBuilder: false }));
     }
-  }, [server.menu, server.version, draft, ui.isSubmittingBuilder, syncFromResponse, resetBuilder]);
+  }, [server.menu, server.version, draft, ui.isSubmittingBuilder, syncFromResponse, clearDraft]);
 
   const submitBuilder = useCallback(async () => {
     const menu = server.menu;
@@ -334,15 +176,9 @@ export function useOrderBuilder() {
             'Cart updated in another tab while editing. Latest state synced.',
         }));
       } else if (status === 410) {
-        setServer((s) => ({
-          ...s,
-          version: data.version ?? s.version,
-          cartItems: s.cartItems.map((i) =>
-            i.id === draft.editingItemId ? { ...i, status: 'expired' } : i,
-          ),
-        }));
+        markItemExpired(draft.editingItemId, data.version);
       } else if (ok) {
-        resetBuilder();
+        clearDraft();
       } else {
         setUi((u) => ({
           ...u,
@@ -352,7 +188,17 @@ export function useOrderBuilder() {
     } finally {
       setUi((u) => ({ ...u, isSubmittingBuilder: false }));
     }
-  }, [server.menu, server.version, draft, ui.isSubmittingBuilder, expiredWhileEditing, reserveNewItem, syncFromResponse, resetBuilder]);
+  }, [
+    server.menu,
+    server.version,
+    draft,
+    ui.isSubmittingBuilder,
+    expiredWhileEditing,
+    reserveNewItem,
+    syncFromResponse,
+    markItemExpired,
+    clearDraft,
+  ]);
 
   const removeCartItem = useCallback(
     async (itemId: string) => {
@@ -365,10 +211,10 @@ export function useOrderBuilder() {
           conflictMessage: 'Cart updated in another tab. Latest cart synced.',
         }));
       } else if (ok && draft.editingItemId === itemId) {
-        setDraft((d) => ({ ...d, editingItemId: null }));
+        clearEditingId();
       }
     },
-    [server.menu, server.version, draft.editingItemId, syncFromResponse],
+    [server.menu, server.version, draft.editingItemId, syncFromResponse, clearEditingId],
   );
 
   const checkout = useCallback(async () => {
@@ -399,7 +245,7 @@ export function useOrderBuilder() {
         }));
       } else if (ok && data.order) {
         setUi((u) => ({ ...u, lastOrder: data.order! }));
-        setDraft((d) => ({ ...d, editingItemId: null }));
+        clearEditingId();
       } else {
         setUi((u) => ({
           ...u,
@@ -409,7 +255,15 @@ export function useOrderBuilder() {
     } finally {
       setUi((u) => ({ ...u, isCheckingOut: false }));
     }
-  }, [server.menu, server.version, ui.isCheckingOut, ui.paymentMethod, ui.couponCode, syncFromResponse]);
+  }, [
+    server.menu,
+    server.version,
+    ui.isCheckingOut,
+    ui.paymentMethod,
+    ui.couponCode,
+    syncFromResponse,
+    clearEditingId,
+  ]);
 
   return {
     server,
@@ -421,21 +275,13 @@ export function useOrderBuilder() {
     stockResult,
     syncServerTime,
     changeOptionQty,
-    changeQuantity: (quantity: number) => {
-      builderIdempRef.current = null;
-      setDraft((d) => ({ ...d, quantity }));
-    },
+    changeQuantity,
     resetBuilder,
     reserveNewItem,
     submitBuilder,
     editCartItem: (item: CartItemReservation) => {
-      if (!server.menu) return;
       builderIdempRef.current = null;
-      setDraft({
-        config: normalizeConfig(item.config, server.menu),
-        quantity: item.quantity,
-        editingItemId: item.id,
-      });
+      startEditItem(item);
       setUi((u) => ({ ...u, conflictMessage: null }));
     },
     removeCartItem,

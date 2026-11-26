@@ -46,7 +46,9 @@ A React 18+ + TypeScript (strict) order configurator with data-driven rules, sha
 ### Modular Client Layers (`src/api/`, `src/hooks/`, `src/components/`, `src/utils/`)
 - **`src/api/orderApi.ts`**: Typed fetch wrappers for menu, orders, cart mutations, and checkout.
 - **`src/utils/builderDraft.ts`, `money.ts`, `ordersExport.ts`**: Draft `localStorage` persistence, currency formatting, and `orders.json` export serializer.
-- **`src/hooks/useOrderBuilder.ts`**: Compact custom hook managing grouped `server`, `draft`, and `ui` state with shared `syncFromResponse` handling for clock sync, countdown ticks, reservations, edits, checkout, and `409` conflicts.
+- **`src/hooks/useServerCart.ts`**: Hydrates `/api/menu` and `/api/orders`, syncs `clockOffset` (+90s), ticks 5-minute reservation expiry, and applies atomic snapshots.
+- **`src/hooks/useBuilderDraft.ts`**: Persists draft selections in `localStorage` and computes live `validate` + net-difference `evaluateStock` results.
+- **`src/hooks/useOrderBuilder.ts`**: Combines `useServerCart`, `useBuilderDraft`, and UI state to coordinate idempotent reserve, edit, remove, and checkout calls with `409` conflict recovery.
 - **`src/components/`**: `BuilderPanel.tsx`, `PricePreviewCard.tsx` (`300ms` debounce + `AbortController` + monotonic request ID), `CartPanel.tsx`, `OrdersHistoryModal.tsx`, and `SalesAssistant.tsx`.
 
 ### Sales Assistant (`src/assistant/`)
