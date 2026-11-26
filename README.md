@@ -43,10 +43,10 @@ A React 18+ + TypeScript (strict) order configurator with data-driven rules, sha
 ### Mock Backend & Persistence (`src/mocks/`)
 - **`serverStore.ts` & `handlers.ts`**: MSW v2 stateful store backed by `localStorage`. Runs server clock `90_000` ms ahead of `Date.now()`, seeds and prices `orders.seed.json` on first load, enforces `expectedVersion` optimistic concurrency (`409 Conflict`), deduplicates `POST /api/cart/reserve` and `POST /api/checkout` via `idempotencyKey`, expires cart holds after 5 minutes (`300_000` ms), and simulates `200–1500ms` latency + `15%` random `500` failures on `POST /api/price`.
 
-### Modular Client Layers (`src/api/`, `src/hooks/`, `src/components/`, `src/utils/`)
+### Modular Client Layers (`src/api/`, `src/state/`, `src/context/`, `src/components/`, `src/utils/`)
 - **`src/api/orderApi.ts`**: Typed fetch wrappers for menu, orders, cart mutations, and checkout.
 - **`src/utils/builderDraft.ts`, `money.ts`, `ordersExport.ts`**: Draft `localStorage` persistence, currency formatting, and `orders.json` export serializer.
-- **`src/hooks/useOrderBuilder.ts`**: Orchestrates server hydration, `serverClockOffset` countdown ticks, race-safe reservation/edit/checkout flows, and `409` conflict recovery.
+- **`src/state/orderBuilderReducer.ts` & `src/context/OrderBuilderContext.tsx`**: Pure `useReducer` state machine + Context provider orchestrating server hydration, `serverClockOffset` countdown ticks, race-safe reservation/edit/checkout flows, and `409` conflict recovery.
 - **`src/components/`**: `BuilderPanel.tsx`, `PricePreviewCard.tsx` (`300ms` debounce + `AbortController` + monotonic request ID), `CartPanel.tsx`, `OrdersHistoryModal.tsx`, and `SalesAssistant.tsx`.
 
 ### Sales Assistant (`src/assistant/`)
