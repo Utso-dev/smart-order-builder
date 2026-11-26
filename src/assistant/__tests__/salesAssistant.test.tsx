@@ -228,8 +228,8 @@ describe('SalesAssistant UI & live checkout sync (TC-18)', () => {
 
     await waitFor(() => {
       expect(
-        screen.getByText('Live analytics across 6 order(s)'),
-      ).toBeInTheDocument();
+        screen.getByRole('button', { name: 'Open Sales Assistant' }),
+      ).toHaveTextContent('6');
     });
 
     // Reserve and pay for a new order without reloading
@@ -245,7 +245,14 @@ describe('SalesAssistant UI & live checkout sync (TC-18)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Pay' }));
 
     await screen.findByTestId('order-confirmation');
-    // Sales Assistant immediately sees 7 orders without page reload
+    // Sales Assistant floating launcher immediately shows 7 orders without page reload
+    expect(
+      screen.getByRole('button', { name: 'Open Sales Assistant' }),
+    ).toHaveTextContent('7');
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Open Sales Assistant' }),
+    );
     expect(
       screen.getByText('Live analytics across 7 order(s)'),
     ).toBeInTheDocument();
@@ -283,6 +290,11 @@ describe('SalesAssistant UI & live checkout sync (TC-18)', () => {
       />,
     );
 
+    // Open floating assistant from bottom-right button
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Open Sales Assistant' }),
+    );
+
     fireEvent.click(
       screen.getByRole('button', { name: 'Total orders and revenue?' }),
     );
@@ -295,10 +307,12 @@ describe('SalesAssistant UI & live checkout sync (TC-18)', () => {
       await screen.findByText(/Customer identities are not stored/i),
     ).toBeInTheDocument();
 
-    // Collapse and re-open
-    fireEvent.click(screen.getByRole('button', { name: 'Collapse' }));
+    // Close and re-open
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(screen.queryByTestId('assistant-messages')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Open Chat' }));
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Open Sales Assistant' }),
+    );
     expect(screen.getByTestId('assistant-messages')).toBeInTheDocument();
   });
 });

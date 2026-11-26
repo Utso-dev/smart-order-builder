@@ -7,6 +7,7 @@ export interface OptionItem {
   name: string;
   pricePoisha: number;
   ingredients: Record<IngredientId, number>;
+  image?: string;
 }
 
 export interface OptionGroup {

@@ -146,6 +146,11 @@ export function useOrderBuilder() {
           conflictMessage: data.error ?? 'Could not reserve item.',
         }));
       }
+    } catch {
+      setUi((u) => ({
+        ...u,
+        conflictMessage: 'Unable to reserve item right now. Please try again.',
+      }));
     } finally {
       setUi((u) => ({ ...u, isSubmittingBuilder: false }));
     }
@@ -185,6 +190,11 @@ export function useOrderBuilder() {
           conflictMessage: data.error ?? 'Could not update reservation.',
         }));
       }
+    } catch {
+      setUi((u) => ({
+        ...u,
+        conflictMessage: 'Unable to update reservation right now. Please try again.',
+      }));
     } finally {
       setUi((u) => ({ ...u, isSubmittingBuilder: false }));
     }
@@ -203,15 +213,22 @@ export function useOrderBuilder() {
   const removeCartItem = useCallback(
     async (itemId: string) => {
       if (!server.menu) return;
-      const { status, ok, data } = await removeCartItemApi(itemId, server.version);
-      syncFromResponse(server.menu, data);
-      if (status === 409) {
+      try {
+        const { status, ok, data } = await removeCartItemApi(itemId, server.version);
+        syncFromResponse(server.menu, data);
+        if (status === 409) {
+          setUi((u) => ({
+            ...u,
+            conflictMessage: 'Cart updated in another tab. Latest cart synced.',
+          }));
+        } else if (ok && draft.editingItemId === itemId) {
+          clearEditingId();
+        }
+      } catch {
         setUi((u) => ({
           ...u,
-          conflictMessage: 'Cart updated in another tab. Latest cart synced.',
+          conflictMessage: 'Unable to remove cart item right now. Please try again.',
         }));
-      } else if (ok && draft.editingItemId === itemId) {
-        clearEditingId();
       }
     },
     [server.menu, server.version, draft.editingItemId, syncFromResponse, clearEditingId],
@@ -252,6 +269,11 @@ export function useOrderBuilder() {
           checkoutError: data.error ?? 'Checkout failed.',
         }));
       }
+    } catch {
+      setUi((u) => ({
+        ...u,
+        checkoutError: 'Unable to complete checkout right now. Please try again.',
+      }));
     } finally {
       setUi((u) => ({ ...u, isCheckingOut: false }));
     }

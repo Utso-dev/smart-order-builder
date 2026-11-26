@@ -11,9 +11,9 @@ export const MENU_FIXTURE: MenuFixture = {
       min: 1,
       max: 1,
       options: [
-        { id: 'toast', name: 'Toast', pricePoisha: 0, ingredients: { toast: 1 } },
-        { id: 'paratha', name: 'Paratha', pricePoisha: 2000, ingredients: { paratha: 1 } },
-        { id: 'croissant', name: 'Croissant', pricePoisha: 6000, ingredients: { croissant: 1 } },
+        { id: 'toast', name: 'Toast', pricePoisha: 0, ingredients: { toast: 1 }, image: '/images/food/toast.jpg' },
+        { id: 'paratha', name: 'Paratha', pricePoisha: 2000, ingredients: { paratha: 1 }, image: '/images/food/paratha.jpg' },
+        { id: 'croissant', name: 'Croissant', pricePoisha: 6000, ingredients: { croissant: 1 }, image: '/images/food/croissant.jpg' },
       ],
     },
     {
@@ -23,9 +23,9 @@ export const MENU_FIXTURE: MenuFixture = {
       max: 6,
       step: 2,
       options: [
-        { id: 'fried', name: 'Fried', pricePoisha: 3000, ingredients: { egg: 1 } },
-        { id: 'scrambled', name: 'Scrambled', pricePoisha: 3500, ingredients: { egg: 1 } },
-        { id: 'omelette', name: 'Omelette', pricePoisha: 7000, ingredients: { egg: 2 } },
+        { id: 'fried', name: 'Fried', pricePoisha: 3000, ingredients: { egg: 1 }, image: '/images/food/fried.jpg' },
+        { id: 'scrambled', name: 'Scrambled', pricePoisha: 3500, ingredients: { egg: 1 }, image: '/images/food/scrambled.jpg' },
+        { id: 'omelette', name: 'Omelette', pricePoisha: 7000, ingredients: { egg: 2 }, image: '/images/food/omelette.svg' },
       ],
     },
     {
@@ -34,9 +34,9 @@ export const MENU_FIXTURE: MenuFixture = {
       min: 1,
       max: 3,
       options: [
-        { id: 'sausage', name: 'Chicken Sausage', pricePoisha: 6000, ingredients: { sausage: 1 } },
-        { id: 'bacon', name: 'Beef Bacon', pricePoisha: 9000, ingredients: { bacon: 1 } },
-        { id: 'tofu', name: 'Tofu', pricePoisha: 5000, ingredients: { tofu: 1 } },
+        { id: 'sausage', name: 'Chicken Sausage', pricePoisha: 6000, ingredients: { sausage: 1 }, image: '/images/food/sausage.jpg' },
+        { id: 'bacon', name: 'Beef Bacon', pricePoisha: 9000, ingredients: { bacon: 1 }, image: '/images/food/bacon.svg' },
+        { id: 'tofu', name: 'Tofu', pricePoisha: 5000, ingredients: { tofu: 1 }, image: '/images/food/tofu.jpg' },
       ],
     },
     {
@@ -45,10 +45,10 @@ export const MENU_FIXTURE: MenuFixture = {
       min: 0,
       max: 4,
       options: [
-        { id: 'hashbrown', name: 'Hash Brown', pricePoisha: 4000, ingredients: { hashbrown: 1 } },
-        { id: 'mushroom', name: 'Mushroom', pricePoisha: 3000, ingredients: { mushroom: 1 } },
-        { id: 'beans', name: 'Baked Beans', pricePoisha: 2500, ingredients: { beans: 1 } },
-        { id: 'cheese', name: 'Cheese', pricePoisha: 3500, ingredients: { cheese: 1 } },
+        { id: 'hashbrown', name: 'Hash Brown', pricePoisha: 4000, ingredients: { hashbrown: 1 }, image: '/images/food/hashbrown.jpg' },
+        { id: 'mushroom', name: 'Mushroom', pricePoisha: 3000, ingredients: { mushroom: 1 }, image: '/images/food/mushroom.svg' },
+        { id: 'beans', name: 'Baked Beans', pricePoisha: 2500, ingredients: { beans: 1 }, image: '/images/food/beans.jpg' },
+        { id: 'cheese', name: 'Cheese', pricePoisha: 3500, ingredients: { cheese: 1 }, image: '/images/food/cheese.jpg' },
       ],
     },
     {
@@ -59,9 +59,9 @@ export const MENU_FIXTURE: MenuFixture = {
       maxDistinct: 2,
       maxPerOption: 1,
       options: [
-        { id: 'ketchup', name: 'Ketchup', pricePoisha: 0, ingredients: {} },
-        { id: 'hollandaise', name: 'Hollandaise', pricePoisha: 2500, ingredients: { hollandaise: 1 } },
-        { id: 'chili', name: 'Chili', pricePoisha: 1000, ingredients: {} },
+        { id: 'ketchup', name: 'Ketchup', pricePoisha: 0, ingredients: {}, image: '/images/food/ketchup.jpg' },
+        { id: 'hollandaise', name: 'Hollandaise', pricePoisha: 2500, ingredients: { hollandaise: 1 }, image: '/images/food/hollandaise.jpg' },
+        { id: 'chili', name: 'Chili', pricePoisha: 1000, ingredients: {}, image: '/images/food/chili.jpg' },
       ],
     },
   ],

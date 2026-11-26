@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type {
   CrossGroupRule,
   GroupId,
@@ -6,7 +7,6 @@ import type {
   OptionGroup,
   OptionId,
   StockValidationResult,
-  Violation,
 } from '../types/domain';
 import { formatPoishaAsBdt } from '../utils/money';
 
@@ -15,15 +15,10 @@ interface BuilderPanelProps {
   config: ItemConfig;
   quantity: number;
   stockResult: StockValidationResult;
-  violations: Violation[];
   editingItemId: string | null;
   expiredWhileEditing: boolean;
-  isSubmitting: boolean;
   onChangeOptionQty: (groupId: GroupId, optionId: OptionId, delta: number) => void;
   onChangeQuantity: (quantity: number) => void;
-  onSubmit: () => void;
-  onCancelEdit: () => void;
-  onReaddExpiredEdit: () => void;
   onResetBuilder: () => void;
 }
 
@@ -31,29 +26,27 @@ function getEffectiveMax(
   group: OptionGroup,
   config: ItemConfig,
   rules: CrossGroupRule[],
-): number {
+): { effectiveMax: number; overriddenBy: string | null } {
   const selectedCounts: Record<OptionId, number> = {};
   for (const selections of Object.values(config)) {
     if (!selections) continue;
     for (const [optId, qty] of Object.entries(selections)) {
-      if (qty > 0) {
-        selectedCounts[optId] = (selectedCounts[optId] ?? 0) + qty;
-      }
+      if (qty > 0) selectedCounts[optId] = (selectedCounts[optId] ?? 0) + qty;
     }
   }
 
   let effectiveMax = group.max;
-  let hasOverride = false;
+  let overriddenBy: string | null = null;
   for (const rule of rules) {
     if (rule.type !== 'overrideLimit' || rule.targetGroupId !== group.id) continue;
     if ((selectedCounts[rule.triggerOptionId] ?? 0) <= 0) continue;
-    if (!hasOverride || rule.newMax < effectiveMax) {
+    if (overriddenBy === null || rule.newMax < effectiveMax) {
       effectiveMax = rule.newMax;
-      hasOverride = true;
+      overriddenBy = rule.triggerOptionId;
     }
   }
 
-  return effectiveMax;
+  return { effectiveMax, overriddenBy };
 }
 
 function getGroupTotal(groupSelections: Record<OptionId, number> | undefined): number {
@@ -69,161 +62,271 @@ export function BuilderPanel({
   config,
   quantity,
   stockResult,
-  violations,
   editingItemId,
   expiredWhileEditing,
-  isSubmitting,
   onChangeOptionQty,
   onChangeQuantity,
-  onSubmit,
-  onCancelEdit,
-  onReaddExpiredEdit,
   onResetBuilder,
 }: BuilderPanelProps) {
-  const isBlocked =
-    violations.length > 0 || !stockResult.isAvailable || isSubmitting;
+  const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
+  const totalSelectedUnits = menu.groups.reduce(
+    (sum, g) => sum + getGroupTotal(config[g.id]),
+    0,
+  );
 
   return (
-    <section
-      aria-label="Menu Configurator"
-      className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm"
-    >
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
-        <div>
-          <h2 className="text-xl font-semibold text-slate-900">
-            {menu.productName}
-          </h2>
-          <p className="text-sm text-slate-500">
-            Base price: {formatPoishaAsBdt(menu.basePricePoisha)} BDT
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
-          {editingItemId && !expiredWhileEditing && (
-            <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-medium text-amber-800">
-              Editing Reservation
-            </span>
-          )}
-          <button
-            type="button"
-            onClick={onResetBuilder}
-            className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
-          >
-            Reset
-          </button>
-        </div>
-      </div>
-
-      {expiredWhileEditing && (
+    <section aria-label="Menu Configurator" className="space-y-4">
+      {/* Top Builder Header Card */}
+      <div className="overflow-hidden rounded-2xl border border-[#e5e0d4] bg-[#fbf9f3] shadow-xs">
         <div
-          role="alert"
-          className="mb-4 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900"
-        >
-          <p className="font-semibold">
-            Your reservation expired while you were editing.
-          </p>
-          <p className="mt-1 text-amber-800">
-            Your unsaved selections are preserved below. You can re-add this item
-            as a new reservation.
-          </p>
-          <div className="mt-3 flex flex-wrap gap-2">
+          aria-hidden="true"
+          className="h-1 w-full bg-gradient-to-r from-[#14452f] via-[#d49b27] to-[#14452f]"
+        />
+        <div className="flex flex-wrap items-start justify-between gap-4 p-5">
+          <div>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="text-xl font-bold text-[#171a16]">
+                {menu.productName}
+              </h1>
+              <span className="rounded-full border border-[#e8cf8a] bg-[#fbf4e4] px-2.5 py-0.5 text-xs font-semibold text-[#7a5d1c]">
+                {totalSelectedUnits} selected
+              </span>
+              {editingItemId && !expiredWhileEditing && (
+                <span className="rounded-full bg-[#e6f0eb] px-2.5 py-0.5 text-xs font-semibold text-[#14452f]">
+                  Editing Reservation
+                </span>
+              )}
+            </div>
+            <p className="mt-1 text-xs text-[#6b6e66]">
+              Base plate {formatPoishaAsBdt(menu.basePricePoisha)} BDT · Build your custom plate
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] font-semibold uppercase tracking-wide text-[#6b6e66]">
+                QTY
+              </span>
+              <div className="flex items-center rounded-xl border border-[#e5e0d4] bg-[#f1ede3] p-0.5">
+                {[1, 2, 3].map((q) => (
+                  <button
+                    key={q}
+                    type="button"
+                    aria-label={`Set item quantity ${q}`}
+                    onClick={() => onChangeQuantity(q)}
+                    className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+                      quantity === q
+                        ? 'bg-[#14452f] text-white shadow-xs'
+                        : 'text-[#6b6e66] hover:text-[#171a16]'
+                    }`}
+                  >
+                    {q}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <button
               type="button"
-              disabled={isBlocked}
-              onClick={onReaddExpiredEdit}
-              className="rounded-lg bg-amber-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-amber-700 disabled:cursor-not-allowed disabled:opacity-50"
+              aria-label="Clear selections"
+              onClick={onResetBuilder}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#e5e0d4] bg-white px-3 py-1.5 text-xs font-medium text-[#171a16] hover:bg-[#f6f3eb]"
             >
-              Re-add as New Item
-            </button>
-            <button
-              type="button"
-              onClick={onCancelEdit}
-              className="rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-medium text-amber-900 hover:bg-amber-100"
-            >
-              Dismiss Edit
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={2}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="h-3.5 w-3.5 text-[#6b6e66]"
+              >
+                <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+                <path d="M3 3v5h5" />
+              </svg>
+              <span>Clear</span>
             </button>
           </div>
         </div>
-      )}
+      </div>
 
-      <div className="space-y-5">
-        {menu.groups.map((group) => {
-          const groupSelections = config[group.id] ?? {};
-          const groupTotal = getGroupTotal(groupSelections);
-          const effectiveMax = getEffectiveMax(group, config, menu.rules);
+      {/* Sticky Category Navigation & Progress Bar */}
+      <nav
+        aria-label="Menu Categories"
+        className="sticky top-[62px] z-20 rounded-2xl border border-[#e5e0d4] bg-[#fbf9f3]/95 px-3.5 py-2.5 shadow-xs backdrop-blur-sm"
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          {menu.groups.map((group) => {
+            const count = getGroupTotal(config[group.id]);
+            const { effectiveMax } = getEffectiveMax(group, config, menu.rules);
+            const isWithinBounds = count >= group.min && count <= effectiveMax;
+            const isComplete = isWithinBounds && (count > 0 || group.min > 0);
+            const isIncomplete = count < group.min || count > effectiveMax;
 
-          return (
-            <div
-              key={group.id}
-              data-testid={`group-${group.id}`}
-              className="rounded-lg border border-slate-200 p-4"
-            >
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h3 className="text-base font-semibold text-slate-800">
-                    {group.name}
-                  </h3>
-                  <p className="text-xs text-slate-500">
-                    Select {group.min}–{effectiveMax}
-                    {group.step ? ` (step ${group.step})` : ''}
-                    {group.maxDistinct ? ` · max ${group.maxDistinct} distinct` : ''}
-                    {group.maxPerOption ? ` · max ${group.maxPerOption} each` : ''}
-                  </p>
-                </div>
-                <span className="rounded-md bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700">
-                  Selected: {groupTotal}
+            return (
+              <button
+                key={`pill-${group.id}`}
+                type="button"
+                onClick={() => {
+                  document
+                    .getElementById(`group-${group.id}`)
+                    ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }}
+                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition hover:brightness-95 ${
+                  isComplete
+                    ? 'border-[#b2d1bf] bg-[#e6f0eb] text-[#14452f]'
+                    : isIncomplete
+                      ? 'border-[#ecd08b] bg-[#fbf4e4] text-[#7a5d1c]'
+                      : 'border-[#e2dcd0] bg-[#f4efe4] text-[#6b6e66]'
+                }`}
+              >
+                {isComplete && <span aria-hidden="true">✓</span>}
+                <span>{group.name}</span>
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-[11px] font-semibold ${
+                    isComplete
+                      ? 'bg-white/75 text-[#14452f]'
+                      : isIncomplete
+                        ? 'bg-white/75 text-[#7a5d1c]'
+                        : 'text-[#6b6e66]'
+                  }`}
+                >
+                  {group.min > 0 || count > 0 ? `${count}/${effectiveMax}` : count}
                 </span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      {/* Groups & Plated Option Cards */}
+      {menu.groups.map((group) => {
+        const groupSelections = config[group.id] ?? {};
+        const groupTotal = getGroupTotal(groupSelections);
+        const { effectiveMax, overriddenBy } = getEffectiveMax(
+          group,
+          config,
+          menu.rules,
+        );
+
+        return (
+          <div
+            id={`group-${group.id}`}
+            key={group.id}
+            data-testid={`group-${group.id}`}
+            className="scroll-mt-32 space-y-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+              <div>
+                <h2 className="text-sm font-bold text-[#171a16]">{group.name}</h2>
+                <p className="text-[11px] text-[#6b6e66]">
+                  {group.min === effectiveMax
+                    ? `Pick ${group.min}`
+                    : `${group.min}–${effectiveMax}`}
+                  {group.step ? `, steps of ${group.step}` : ''}
+                  {group.maxDistinct ? ` · max ${group.maxDistinct} distinct` : ''}
+                  {group.maxPerOption ? ` · max ${group.maxPerOption} each` : ''}
+                  {overriddenBy ? ` · capped by ${overriddenBy}` : ''}
+                </p>
               </div>
+              <span className="rounded-full bg-[#f3ead8] px-2.5 py-0.5 text-[11px] font-semibold text-[#7a5d1c]">
+                {groupTotal} / {effectiveMax}
+              </span>
+            </div>
 
-              <div className="grid gap-2.5 sm:grid-cols-2">
-                {group.options.map((option) => {
-                  const qty = groupSelections[option.id] ?? 0;
-                  const maxAddable =
-                    stockResult.maxAddablePerOption[option.id] ?? Infinity;
-                  const isIncrementDisabled = maxAddable === 0;
+            <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
+              {group.options.map((option) => {
+                const qty = groupSelections[option.id] ?? 0;
+                const maxAddable =
+                  stockResult.maxAddablePerOption[option.id] ?? Infinity;
+                const isIncrementDisabled = maxAddable === 0;
+                const isSelected = qty > 0;
+                const imageSrc = !brokenImages[option.id] ? option.image : undefined;
 
-                  return (
-                    <div
-                      key={option.id}
-                      data-testid={`option-${option.id}`}
-                      className="flex items-center justify-between rounded-lg border border-slate-100 bg-slate-50/70 px-3 py-2.5"
-                    >
-                      <div className="min-w-0 pr-2">
-                        <div className="truncate text-sm font-medium text-slate-900">
+                return (
+                  <div
+                    key={option.id}
+                    data-testid={`option-${option.id}`}
+                    className={`flex flex-col overflow-hidden rounded-2xl border bg-white transition ${
+                      isSelected
+                        ? 'border-[#14452f] ring-1 ring-[#14452f]/20 shadow-sm'
+                        : 'border-[#e5e0d4] hover:border-[#cfc7b4]'
+                    }`}
+                  >
+                    {/* Visual Full-Width Plated Image Banner */}
+                    <div className="relative h-36 w-full overflow-hidden bg-[#efeae0]">
+                      {imageSrc ? (
+                        <img
+                          src={imageSrc}
+                          alt=""
+                          aria-hidden="true"
+                          loading="lazy"
+                          onError={() =>
+                            setBrokenImages((prev) => ({
+                              ...prev,
+                              [option.id]: true,
+                            }))
+                          }
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <div className="flex h-full w-full items-center justify-center bg-gradient-to-b from-[#efebe0] to-[#e6e0d2]">
+                          <div
+                            aria-hidden="true"
+                            className="flex h-20 w-20 items-center justify-center rounded-full border border-[#dfd8c8] bg-white text-4xl shadow-sm"
+                          >
+                            🍽️
+                          </div>
+                        </div>
+                      )}
+
+                      <span
+                        data-testid={`remaining-${option.id}`}
+                        className={`absolute top-2.5 right-2.5 rounded-full px-2.5 py-0.5 text-[10px] font-semibold shadow-xs ${
+                          isIncrementDisabled
+                            ? 'bg-[#b42318] text-white'
+                            : Number.isFinite(maxAddable) && maxAddable <= 2
+                              ? 'bg-[#8a6d2b] text-white'
+                              : 'bg-[#1f241d]/85 text-white'
+                        }`}
+                      >
+                        {Number.isFinite(maxAddable)
+                          ? `Left: ${maxAddable}`
+                          : 'Left: Unlimited'}
+                      </span>
+                    </div>
+
+                    {/* Option Details & Stepper */}
+                    <div className="flex flex-1 flex-col justify-between p-3.5">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <h3 className="text-sm font-bold text-[#171a16]">
                           {option.name}
-                        </div>
-                        <div className="text-xs text-slate-600">
-                          {option.pricePoisha === 0
-                            ? 'Free'
-                            : `+${formatPoishaAsBdt(option.pricePoisha)} BDT`}
-                        </div>
-                        <div
-                          data-testid={`remaining-${option.id}`}
-                          className={`text-xs ${
-                            isIncrementDisabled
-                              ? 'font-medium text-rose-600'
-                              : 'text-slate-500'
-                          }`}
-                        >
-                          {Number.isFinite(maxAddable)
-                            ? `Left: ${maxAddable}`
-                            : 'Left: Unlimited'}
-                        </div>
+                        </h3>
+                        {option.pricePoisha === 0 ? (
+                          <span className="shrink-0 rounded-full bg-[#e6f0eb] px-2 py-0.5 text-[11px] font-semibold text-[#14452f]">
+                            Free
+                          </span>
+                        ) : (
+                          <span className="shrink-0 text-xs font-medium text-[#6b6e66]">
+                            +{formatPoishaAsBdt(option.pricePoisha)} BDT
+                          </span>
+                        )}
                       </div>
 
-                      <div className="flex items-center gap-1.5">
+                      <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-[#efeae0] bg-[#faf8f3] p-1">
                         <button
                           type="button"
                           aria-label={`Decrease ${option.name}`}
                           disabled={qty <= 0}
                           onClick={() => onChangeOptionQty(group.id, option.id, -1)}
-                          className="flex h-7 w-7 items-center justify-center rounded-md border border-slate-300 bg-white text-sm font-semibold text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40"
+                          className="flex h-7 w-8 items-center justify-center rounded-lg border border-[#e5e0d4] bg-white text-sm font-semibold text-[#171a16] hover:bg-[#f6f3eb] disabled:cursor-not-allowed disabled:opacity-35"
                         >
                           -
                         </button>
                         <span
                           data-testid={`qty-${option.id}`}
-                          className="w-6 text-center text-sm font-semibold text-slate-900"
+                          className="text-sm font-bold text-[#14452f]"
                         >
                           {qty}
                         </span>
@@ -232,99 +335,19 @@ export function BuilderPanel({
                           aria-label={`Increase ${option.name}`}
                           disabled={isIncrementDisabled}
                           onClick={() => onChangeOptionQty(group.id, option.id, 1)}
-                          className="flex h-7 w-7 items-center justify-center rounded-md border border-slate-300 bg-white text-sm font-semibold text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40"
+                          className="flex h-7 w-8 items-center justify-center rounded-lg bg-[#14452f] text-sm font-semibold text-white hover:bg-[#0e3423] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500"
                         >
                           +
                         </button>
                       </div>
                     </div>
-                  );
-                })}
-              </div>
+                  </div>
+                );
+              })}
             </div>
-          );
-        })}
-      </div>
-
-      {/* Violations and Stock Shortages */}
-      {(violations.length > 0 || !stockResult.isAvailable) && (
-        <div className="mt-5 space-y-2">
-          {violations.length > 0 && (
-            <div
-              role="alert"
-              data-testid="rule-violations"
-              className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800"
-            >
-              <p className="font-semibold">Fix configuration rules:</p>
-              <ul className="mt-1 list-disc space-y-0.5 pl-5">
-                {violations.map((v) => (
-                  <li key={v.id}>{v.message}</li>
-                ))}
-              </ul>
-            </div>
-          )}
-
-          {!stockResult.isAvailable && stockResult.shortageMessage && (
-            <div
-              role="alert"
-              data-testid="stock-shortages"
-              className="rounded-lg border border-orange-200 bg-orange-50 p-3 text-sm font-medium text-orange-900"
-            >
-              {stockResult.shortageMessage}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Quantity & Primary Action */}
-      <div className="mt-5 flex flex-wrap items-center justify-between gap-4 border-t border-slate-100 pt-4">
-        <div className="flex items-center gap-2">
-          <span className="text-sm font-medium text-slate-700">Item Qty:</span>
-          <div className="flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5">
-            {[1, 2, 3].map((q) => (
-              <button
-                key={q}
-                type="button"
-                aria-label={`Set item quantity ${q}`}
-                onClick={() => onChangeQuantity(q)}
-                className={`rounded-md px-3 py-1 text-sm font-semibold transition ${
-                  quantity === q
-                    ? 'bg-slate-900 text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {q}
-              </button>
-            ))}
           </div>
-        </div>
-
-        <div className="flex items-center gap-2">
-          {editingItemId && !expiredWhileEditing && (
-            <button
-              type="button"
-              onClick={onCancelEdit}
-              className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-            >
-              Cancel Edit
-            </button>
-          )}
-          <button
-            type="button"
-            disabled={isBlocked}
-            onClick={editingItemId && expiredWhileEditing ? onReaddExpiredEdit : onSubmit}
-            className="rounded-lg bg-indigo-600 px-5 py-2 text-sm font-semibold text-white shadow-xs hover:bg-indigo-700 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500"
-          >
-            {isSubmitting
-              ? 'Saving...'
-              : editingItemId
-                ? expiredWhileEditing
-                  ? 'Re-add as New Item'
-                  : 'Save Changes'
-                : 'Add to Cart'}
-          </button>
-        </div>
-      </div>
+        );
+      })}
     </section>
   );
 }

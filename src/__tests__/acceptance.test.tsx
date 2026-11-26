@@ -574,9 +574,11 @@ describe('Section 9 Full Acceptance Suite (TC-01 to TC-20)', () => {
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
 
     fireEvent.click(screen.getByRole('button', { name: 'Order History (7)' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Order History' });
+    const ordersView = await screen.findByRole('region', {
+      name: 'Order History',
+    });
     fireEvent.click(
-      within(dialog).getByRole('button', { name: 'Download orders.json' }),
+      within(ordersView).getByRole('button', { name: 'Download orders.json' }),
     );
 
     const parsed = JSON.parse(await capturedBlob!.text()) as OrdersExportDocument;
@@ -636,6 +638,10 @@ describe('Section 9 Full Acceptance Suite (TC-01 to TC-20)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Pay' }));
     await screen.findByTestId('order-confirmation');
 
+    // Open floating assistant and immediately query without page reload
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Open Sales Assistant' }),
+    );
     fireEvent.click(
       screen.getByRole('button', { name: 'Total orders and revenue?' }),
     );

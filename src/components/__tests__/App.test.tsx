@@ -161,6 +161,12 @@ describe('Breakfast Builder UI (App, BuilderPanel, PricePreviewCard, CartPanel)'
 
     selectValidToastBreakfast();
 
+    // Selected options appear in the "Your configuration" preview card
+    const configPreview = screen.getByTestId('selected-configuration');
+    expect(configPreview).toHaveTextContent('Toast');
+    expect(configPreview).toHaveTextContent('Scrambled x2');
+    expect(configPreview).toHaveTextContent('Chicken Sausage');
+
     const errorBanner = await screen.findByTestId('price-error');
     expect(errorBanner).toBeInTheDocument();
     // User selections preserved

@@ -1,3 +1,12 @@
+import {
+  checkoutCart,
+  editCartItem,
+  getMenuSnapshot,
+  getOrders,
+  removeCartItem,
+  reserveCartItem,
+  type ServerResult,
+} from '../mocks/serverStore';
 import type {
   CartItemReservation,
   IngredientId,
@@ -25,25 +34,56 @@ export interface CartMutationResponse {
   order?: StoredOrder;
 }
 
+function shouldFallbackInBrowser(): boolean {
+  if (import.meta.env.VITEST) return false;
+  return typeof navigator === 'undefined' || !navigator.serviceWorker?.controller;
+}
+
 async function requestJson<T>(
   url: string,
   init?: RequestInit,
+  localFallback?: () => ServerResult,
 ): Promise<{ status: number; ok: boolean; data: T }> {
-  const res = await fetch(url, {
-    headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
-    ...init,
-  });
-  const data = (await res.json()) as T;
-  return { status: res.status, ok: res.ok, data };
+  try {
+    const res = await fetch(url, {
+      headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
+      ...init,
+    });
+    const contentType = res.headers?.get?.('content-type') ?? '';
+    if (!import.meta.env.VITEST && localFallback && !contentType.includes('application/json')) {
+      const result = localFallback();
+      return {
+        status: result.status,
+        ok: result.status >= 200 && result.status < 300,
+        data: result.body as T,
+      };
+    }
+    const data = (await res.json()) as T;
+    return { status: res.status, ok: res.ok, data };
+  } catch (err) {
+    if (localFallback && shouldFallbackInBrowser()) {
+      const result = localFallback();
+      return {
+        status: result.status,
+        ok: result.status >= 200 && result.status < 300,
+        data: result.body as T,
+      };
+    }
+    throw err;
+  }
 }
 
 export function fetchMenuSnapshot() {
-  return requestJson<MenuApiResponse>('/api/menu');
+  return requestJson<MenuApiResponse>('/api/menu', undefined, () =>
+    getMenuSnapshot(),
+  );
 }
 
 export function fetchOrdersList() {
   return requestJson<{ orders?: StoredOrder[]; serverTime?: string }>(
     '/api/orders',
+    undefined,
+    () => getOrders(),
   );
 }
 
@@ -53,10 +93,14 @@ export function reserveCartItemApi(payload: {
   idempotencyKey: string;
   expectedVersion: number;
 }) {
-  return requestJson<CartMutationResponse>('/api/cart/reserve', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
+  return requestJson<CartMutationResponse>(
+    '/api/cart/reserve',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    () => reserveCartItem(payload),
+  );
 }
 
 export function editCartItemApi(payload: {
@@ -65,16 +109,21 @@ export function editCartItemApi(payload: {
   quantity: number;
   expectedVersion: number;
 }) {
-  return requestJson<CartMutationResponse>('/api/cart/edit', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
+  return requestJson<CartMutationResponse>(
+    '/api/cart/edit',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    () => editCartItem(payload),
+  );
 }
 
 export function removeCartItemApi(itemId: string, expectedVersion: number) {
   return requestJson<CartMutationResponse>(
     `/api/cart/${encodeURIComponent(itemId)}?expectedVersion=${expectedVersion}`,
     { method: 'DELETE' },
+    () => removeCartItem({ itemId, expectedVersion }),
   );
 }
 
@@ -84,8 +133,12 @@ export function checkoutApi(payload: {
   idempotencyKey: string;
   expectedVersion: number;
 }) {
-  return requestJson<CartMutationResponse>('/api/checkout', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
+  return requestJson<CartMutationResponse>(
+    '/api/checkout',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    () => checkoutCart(payload),
+  );
 }

@@ -5,8 +5,12 @@ import App from './App.tsx';
 
 async function enableMocking(): Promise<void> {
   if (typeof window === 'undefined') return;
-  const { worker } = await import('./mocks/browser');
-  await worker.start({ onUnhandledRequest: 'bypass' });
+  try {
+    const { worker } = await import('./mocks/browser');
+    await worker.start({ onUnhandledRequest: 'bypass' });
+  } catch {
+    // Fallback to in-browser store if Service Worker cannot register.
+  }
 }
 
 void enableMocking().then(() => {

@@ -68,9 +68,11 @@ describe('Checkout, OrdersHistoryModal, and orders.json export (TC-17)', () => {
     // Available stock updated permanently (sausage was 4, sold 1 -> Left: 3)
     expect(screen.getByTestId('remaining-sausage')).toHaveTextContent('Left: 3');
 
-    // Open OrdersHistoryModal and verify all 6 seed orders + ORD-1007
+    // Open Orders page and verify all 6 seed orders + ORD-1007
     fireEvent.click(screen.getByRole('button', { name: 'Order History (7)' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Order History' });
+    const ordersView = await screen.findByRole('region', {
+      name: 'Order History',
+    });
 
     for (const id of [
       'ORD-1001',
@@ -81,15 +83,15 @@ describe('Checkout, OrdersHistoryModal, and orders.json export (TC-17)', () => {
       'ORD-1006',
       'ORD-1007',
     ]) {
-      expect(within(dialog).getByTestId(`stored-order-${id}`)).toBeInTheDocument();
+      expect(within(ordersView).getByTestId(`stored-order-${id}`)).toBeInTheDocument();
     }
 
-    // Verify ORD-1006 rejected coupon and ORD-1007 applied promo appear in modal
-    expect(within(dialog).getByTestId('stored-order-ORD-1006')).toHaveTextContent(
-      'Rejected MORNING15: Valid only before 11:00 Asia/Dhaka',
+    // Verify ORD-1006 rejected coupon and ORD-1007 applied promo appear in table
+    expect(within(ordersView).getByTestId('stored-order-ORD-1006')).toHaveTextContent(
+      'MORNING15 (AFTER_CUTOFF)',
     );
-    expect(within(dialog).getByTestId('stored-order-ORD-1007')).toHaveTextContent(
-      'Applied: MORNING15',
+    expect(within(ordersView).getByTestId('stored-order-ORD-1007')).toHaveTextContent(
+      'MORNING15 applied',
     );
 
     // TC-17: Download orders.json produces formatted valid JSON with all 7 orders
@@ -108,7 +110,7 @@ describe('Checkout, OrdersHistoryModal, and orders.json export (TC-17)', () => {
       .mockImplementation(() => {});
 
     fireEvent.click(
-      within(dialog).getByRole('button', { name: 'Download orders.json' }),
+      within(ordersView).getByRole('button', { name: 'Download orders.json' }),
     );
 
     expect(createObjectUrlSpy).toHaveBeenCalledTimes(1);
