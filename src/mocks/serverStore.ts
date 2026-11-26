@@ -48,6 +48,11 @@ export interface PriceSimulationConfig {
   randomFn?: () => number;
 }
 
+export interface ServerResult {
+  status: number;
+  body: Record<string, unknown>;
+}
+
 const DEFAULT_PRICE_SIM_CONFIG: PriceSimulationConfig = {
   minLatencyMs: 200,
   maxLatencyMs: 1500,
@@ -80,10 +85,9 @@ export function getServerTimeIso(nowMs: number = getServerNowMs()): string {
 }
 
 function readStorageRaw(): string | null {
-  if (typeof localStorage !== 'undefined') {
-    return localStorage.getItem(STORAGE_KEY);
-  }
-  return memoryFallbackStorage;
+  return typeof localStorage !== 'undefined'
+    ? localStorage.getItem(STORAGE_KEY)
+    : memoryFallbackStorage;
 }
 
 function writeStorageRaw(value: string): void {
@@ -101,32 +105,28 @@ export function resetServerStore(): void {
   memoryFallbackStorage = null;
 }
 
-function buildOptionToGroupMap(menu: MenuFixture): Record<OptionId, string> {
-  const map: Record<OptionId, string> = {};
-  for (const group of menu.groups) {
-    for (const option of group.options) {
-      map[option.id] = group.id;
-    }
-  }
-  return map;
+function saveState(state: PersistedServerState): void {
+  writeStorageRaw(JSON.stringify(state));
 }
 
 export function optionsToItemConfig(
   options: Record<OptionId, number>,
   menu: MenuFixture = MENU_FIXTURE,
 ): ItemConfig {
-  const optionToGroup = buildOptionToGroupMap(menu);
+  const optionToGroup: Record<OptionId, string> = {};
   const config: ItemConfig = {};
 
   for (const group of menu.groups) {
     config[group.id] = {};
+    for (const option of group.options) {
+      optionToGroup[option.id] = group.id;
+    }
   }
 
   for (const [optionId, qty] of Object.entries(options)) {
     if (qty <= 0) continue;
     const groupId = optionToGroup[optionId];
-    if (!groupId) continue;
-    config[groupId][optionId] = (config[groupId][optionId] ?? 0) + qty;
+    if (groupId) config[groupId][optionId] = (config[groupId][optionId] ?? 0) + qty;
   }
 
   return config;
@@ -136,12 +136,10 @@ export function itemConfigToFlatOptions(
   config: ItemConfig,
 ): Record<OptionId, number> {
   const options: Record<OptionId, number> = {};
-  for (const groupSelections of Object.values(config)) {
-    if (!groupSelections) continue;
-    for (const [optionId, qty] of Object.entries(groupSelections)) {
-      if (qty > 0) {
-        options[optionId] = (options[optionId] ?? 0) + qty;
-      }
+  for (const selections of Object.values(config)) {
+    if (!selections) continue;
+    for (const [optionId, qty] of Object.entries(selections)) {
+      if (qty > 0) options[optionId] = (options[optionId] ?? 0) + qty;
     }
   }
   return options;
@@ -209,14 +207,19 @@ function loadOrInitializeState(): PersistedServerState {
     orders: seedInitialOrders(),
     idempotency: {},
   };
-  writeStorageRaw(JSON.stringify(initialState));
+  saveState(initialState);
   return initialState;
 }
 
-function syncExpirations(
-  state: PersistedServerState,
-  serverNowMs: number,
-): boolean {
+function loadSyncedState(): {
+  state: PersistedServerState;
+  serverNowMs: number;
+  serverTime: string;
+} {
+  const serverNowMs = getServerNowMs();
+  const serverTime = getServerTimeIso(serverNowMs);
+  const state = loadOrInitializeState();
+
   let changed = false;
   for (const item of state.cart) {
     if (item.status === 'active' && Date.parse(item.expiresAt) <= serverNowMs) {
@@ -224,20 +227,21 @@ function syncExpirations(
       changed = true;
     }
   }
-  return changed;
+  if (changed) saveState(state);
+
+  return { state, serverNowMs, serverTime };
+}
+
+function activeItemsOf(state: PersistedServerState): CartItemReservation[] {
+  return state.cart.filter((item) => item.status === 'active');
 }
 
 function getAvailableAfterSold(
   soldStock: Record<IngredientId, number>,
 ): Record<IngredientId, number> {
   const available: Record<IngredientId, number> = {};
-  for (const [ingredientId, initialQty] of Object.entries(
-    MENU_FIXTURE.initialStock,
-  )) {
-    available[ingredientId] = Math.max(
-      0,
-      initialQty - (soldStock[ingredientId] ?? 0),
-    );
+  for (const [ingId, initialQty] of Object.entries(MENU_FIXTURE.initialStock)) {
+    available[ingId] = Math.max(0, initialQty - (soldStock[ingId] ?? 0));
   }
   return available;
 }
@@ -245,19 +249,110 @@ function getAvailableAfterSold(
 function computeRemainingStock(
   state: PersistedServerState,
 ): Record<IngredientId, number> {
-  const availableAfterSold = getAvailableAfterSold(state.soldStock);
+  const remaining = getAvailableAfterSold(state.soldStock);
   const reserved = sumActiveCartUsage(state.cart, MENU_FIXTURE.groups);
-  const remaining = { ...availableAfterSold };
-
-  for (const [ingredientId, usedQty] of Object.entries(reserved)) {
-    remaining[ingredientId] = Math.max(0, (remaining[ingredientId] ?? 0) - usedQty);
+  for (const [ingId, usedQty] of Object.entries(reserved)) {
+    remaining[ingId] = Math.max(0, (remaining[ingId] ?? 0) - usedQty);
   }
-
   return remaining;
 }
 
-function activeItemsOf(state: PersistedServerState): CartItemReservation[] {
-  return state.cart.filter((item) => item.status === 'active');
+function snapshotBody(
+  state: PersistedServerState,
+  serverTime: string,
+  extra?: Record<string, unknown>,
+): Record<string, unknown> {
+  return {
+    cartItems: activeItemsOf(state),
+    remainingStock: computeRemainingStock(state),
+    version: state.version,
+    serverTime,
+    ...extra,
+  };
+}
+
+function conflictResponse(
+  state: PersistedServerState,
+  serverTime: string,
+): ServerResult {
+  return {
+    status: 409,
+    body: snapshotBody(state, serverTime, {
+      error: 'Cart version mismatch. State has changed in another session.',
+      code: 'VERSION_CONFLICT',
+    }),
+  };
+}
+
+function replayIdempotent(
+  state: PersistedServerState,
+  idempotencyKey: string,
+  serverTime: string,
+): ServerResult | null {
+  const cached = state.idempotency[idempotencyKey];
+  return cached
+    ? { status: cached.status, body: { ...cached.body, serverTime } }
+    : null;
+}
+
+function validateCartItemInput(
+  state: PersistedServerState,
+  config: ItemConfig,
+  quantity: number,
+  serverTime: string,
+  editingItemId?: string,
+): ServerResult | null {
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 3) {
+    return {
+      status: 422,
+      body: {
+        error: 'Quantity must be an integer between 1 and 3.',
+        code: 'INVALID_QUANTITY',
+        serverTime,
+      },
+    };
+  }
+
+  const violations: Violation[] = validate(
+    config,
+    MENU_FIXTURE.groups,
+    MENU_FIXTURE.rules,
+  );
+  if (violations.length > 0) {
+    return {
+      status: 422,
+      body: {
+        error: 'Configuration violates menu rules.',
+        code: 'VALIDATION_ERROR',
+        violations,
+        serverTime,
+      },
+    };
+  }
+
+  const stockCheck = evaluateStock(
+    getAvailableAfterSold(state.soldStock),
+    activeItemsOf(state),
+    config,
+    quantity,
+    MENU_FIXTURE.groups,
+    editingItemId,
+  );
+  if (!stockCheck.isAvailable) {
+    return {
+      status: 422,
+      body: {
+        error: stockCheck.shortageMessage ?? 'Insufficient stock.',
+        code: 'INSUFFICIENT_STOCK',
+        shortages: stockCheck.shortages,
+        shortageMessage: stockCheck.shortageMessage,
+        remainingStock: computeRemainingStock(state),
+        serverTime,
+      },
+    };
+  }
+
+  return null;
 }
 
 function generateId(prefix: string): string {
@@ -271,86 +366,39 @@ function generateNextOrderId(orders: StoredOrder[]): string {
   let maxNum = 1000;
   for (const order of orders) {
     const match = /^ORD-(\d+)$/.exec(order.id);
-    if (match) {
-      const parsed = Number.parseInt(match[1], 10);
-      if (parsed > maxNum) {
-        maxNum = parsed;
-      }
-    }
+    if (match) maxNum = Math.max(maxNum, Number.parseInt(match[1], 10));
   }
   return `ORD-${maxNum + 1}`;
 }
 
-export interface ServerResult {
-  status: number;
-  body: Record<string, unknown>;
-}
-
-function conflictResponse(
-  state: PersistedServerState,
-  serverTime: string,
-): ServerResult {
-  return {
-    status: 409,
-    body: {
-      error: 'Cart version mismatch. State has changed in another session.',
-      code: 'VERSION_CONFLICT',
-      cartItems: activeItemsOf(state),
-      remainingStock: computeRemainingStock(state),
-      version: state.version,
-      serverTime,
-    },
-  };
-}
-
 export function getMenuSnapshot(): ServerResult {
-  const serverNowMs = getServerNowMs();
-  const serverTime = getServerTimeIso(serverNowMs);
-  const state = loadOrInitializeState();
-  if (syncExpirations(state, serverNowMs)) {
-    writeStorageRaw(JSON.stringify(state));
-  }
-
+  const { state, serverTime } = loadSyncedState();
   return {
     status: 200,
-    body: {
+    body: snapshotBody(state, serverTime, {
       menu: MENU_FIXTURE as MenuFixture,
       promos: PROMO_CONFIG as PromoConfig,
-      remainingStock: computeRemainingStock(state),
-      cartItems: activeItemsOf(state),
-      version: state.version,
-      serverTime,
-    },
+    }),
   };
 }
 
 export function previewPrice(input: {
-  cartItems?: Array<{ config: ItemConfig; quantity: number; status?: 'active' | 'expired' }>;
+  cartItems?: Array<{
+    config: ItemConfig;
+    quantity: number;
+    status?: 'active' | 'expired';
+  }>;
   couponCode?: string | null;
 }): ServerResult {
-  const serverNowMs = getServerNowMs();
-  const serverTime = getServerTimeIso(serverNowMs);
-  const state = loadOrInitializeState();
-  if (syncExpirations(state, serverNowMs)) {
-    writeStorageRaw(JSON.stringify(state));
-  }
-
-  const itemsToPrice = input.cartItems ?? activeItemsOf(state);
+  const { state, serverTime } = loadSyncedState();
   const pricing: PricingBreakdown = priceCart(
-    itemsToPrice,
+    input.cartItems ?? activeItemsOf(state),
     MENU_FIXTURE,
     PROMO_CONFIG,
     serverTime,
     input.couponCode,
   );
-
-  return {
-    status: 200,
-    body: {
-      pricing,
-      serverTime,
-    },
-  };
+  return { status: 200, body: { pricing, serverTime } };
 }
 
 export function reserveCartItem(input: {
@@ -359,81 +407,18 @@ export function reserveCartItem(input: {
   idempotencyKey: string;
   expectedVersion: number;
 }): ServerResult {
-  const serverNowMs = getServerNowMs();
-  const serverTime = getServerTimeIso(serverNowMs);
-  const state = loadOrInitializeState();
-  const expiredChanged = syncExpirations(state, serverNowMs);
+  const { state, serverNowMs, serverTime } = loadSyncedState();
+  const cached = replayIdempotent(state, input.idempotencyKey, serverTime);
+  if (cached) return cached;
+  if (input.expectedVersion !== state.version) return conflictResponse(state, serverTime);
 
-  const cached = state.idempotency[input.idempotencyKey];
-  if (cached) {
-    if (expiredChanged) {
-      writeStorageRaw(JSON.stringify(state));
-    }
-    return {
-      status: cached.status,
-      body: { ...cached.body, serverTime },
-    };
-  }
-
-  if (expiredChanged) {
-    writeStorageRaw(JSON.stringify(state));
-  }
-
-  if (input.expectedVersion !== state.version) {
-    return conflictResponse(state, serverTime);
-  }
-
-  if (!Number.isInteger(input.quantity) || input.quantity < 1 || input.quantity > 3) {
-    return {
-      status: 422,
-      body: {
-        error: 'Quantity must be an integer between 1 and 3.',
-        code: 'INVALID_QUANTITY',
-        serverTime,
-      },
-    };
-  }
-
-  const violations: Violation[] = validate(
-    input.config,
-    MENU_FIXTURE.groups,
-    MENU_FIXTURE.rules,
-  );
-  if (violations.length > 0) {
-    return {
-      status: 422,
-      body: {
-        error: 'Configuration violates menu rules.',
-        code: 'VALIDATION_ERROR',
-        violations,
-        serverTime,
-      },
-    };
-  }
-
-  const availableAfterSold = getAvailableAfterSold(state.soldStock);
-  const activeItems = activeItemsOf(state);
-  const stockCheck = evaluateStock(
-    availableAfterSold,
-    activeItems,
+  const invalid = validateCartItemInput(
+    state,
     input.config,
     input.quantity,
-    MENU_FIXTURE.groups,
+    serverTime,
   );
-
-  if (!stockCheck.isAvailable) {
-    return {
-      status: 422,
-      body: {
-        error: stockCheck.shortageMessage ?? 'Insufficient stock.',
-        code: 'INSUFFICIENT_STOCK',
-        shortages: stockCheck.shortages,
-        shortageMessage: stockCheck.shortageMessage,
-        remainingStock: computeRemainingStock(state),
-        serverTime,
-      },
-    };
-  }
+  if (invalid) return invalid;
 
   const newReservation: CartItemReservation = {
     id: generateId('res'),
@@ -447,19 +432,9 @@ export function reserveCartItem(input: {
   state.cart.push(newReservation);
   state.version += 1;
 
-  const responseBody: Record<string, unknown> = {
-    item: newReservation,
-    cartItems: activeItemsOf(state),
-    remainingStock: computeRemainingStock(state),
-    version: state.version,
-    serverTime,
-  };
-
-  state.idempotency[input.idempotencyKey] = {
-    status: 201,
-    body: responseBody,
-  };
-  writeStorageRaw(JSON.stringify(state));
+  const responseBody = snapshotBody(state, serverTime, { item: newReservation });
+  state.idempotency[input.idempotencyKey] = { status: 201, body: responseBody };
+  saveState(state);
 
   return { status: 201, body: responseBody };
 }
@@ -470,26 +445,14 @@ export function editCartItem(input: {
   quantity: number;
   expectedVersion: number;
 }): ServerResult {
-  const serverNowMs = getServerNowMs();
-  const serverTime = getServerTimeIso(serverNowMs);
-  const state = loadOrInitializeState();
-  if (syncExpirations(state, serverNowMs)) {
-    writeStorageRaw(JSON.stringify(state));
-  }
-
-  if (input.expectedVersion !== state.version) {
-    return conflictResponse(state, serverTime);
-  }
+  const { state, serverTime } = loadSyncedState();
+  if (input.expectedVersion !== state.version) return conflictResponse(state, serverTime);
 
   const targetIndex = state.cart.findIndex((item) => item.id === input.itemId);
   if (targetIndex === -1) {
     return {
       status: 404,
-      body: {
-        error: 'Cart item not found.',
-        code: 'NOT_FOUND',
-        serverTime,
-      },
+      body: { error: 'Cart item not found.', code: 'NOT_FOUND', serverTime },
     };
   }
 
@@ -497,69 +460,21 @@ export function editCartItem(input: {
   if (existing.status === 'expired') {
     return {
       status: 410,
-      body: {
+      body: snapshotBody(state, serverTime, {
         error: 'Reservation has expired.',
         code: 'RESERVATION_EXPIRED',
-        cartItems: activeItemsOf(state),
-        remainingStock: computeRemainingStock(state),
-        version: state.version,
-        serverTime,
-      },
+      }),
     };
   }
 
-  if (!Number.isInteger(input.quantity) || input.quantity < 1 || input.quantity > 3) {
-    return {
-      status: 422,
-      body: {
-        error: 'Quantity must be an integer between 1 and 3.',
-        code: 'INVALID_QUANTITY',
-        serverTime,
-      },
-    };
-  }
-
-  const violations = validate(
-    input.config,
-    MENU_FIXTURE.groups,
-    MENU_FIXTURE.rules,
-  );
-  if (violations.length > 0) {
-    return {
-      status: 422,
-      body: {
-        error: 'Configuration violates menu rules.',
-        code: 'VALIDATION_ERROR',
-        violations,
-        serverTime,
-      },
-    };
-  }
-
-  const availableAfterSold = getAvailableAfterSold(state.soldStock);
-  const activeItems = activeItemsOf(state);
-  const stockCheck = evaluateStock(
-    availableAfterSold,
-    activeItems,
+  const invalid = validateCartItemInput(
+    state,
     input.config,
     input.quantity,
-    MENU_FIXTURE.groups,
+    serverTime,
     input.itemId,
   );
-
-  if (!stockCheck.isAvailable) {
-    return {
-      status: 422,
-      body: {
-        error: stockCheck.shortageMessage ?? 'Insufficient stock.',
-        code: 'INSUFFICIENT_STOCK',
-        shortages: stockCheck.shortages,
-        shortageMessage: stockCheck.shortageMessage,
-        remainingStock: computeRemainingStock(state),
-        serverTime,
-      },
-    };
-  }
+  if (invalid) return invalid;
 
   const updatedItem: CartItemReservation = {
     ...existing,
@@ -568,17 +483,11 @@ export function editCartItem(input: {
   };
   state.cart[targetIndex] = updatedItem;
   state.version += 1;
-  writeStorageRaw(JSON.stringify(state));
+  saveState(state);
 
   return {
     status: 200,
-    body: {
-      item: updatedItem,
-      cartItems: activeItemsOf(state),
-      remainingStock: computeRemainingStock(state),
-      version: state.version,
-      serverTime,
-    },
+    body: snapshotBody(state, serverTime, { item: updatedItem }),
   };
 }
 
@@ -586,42 +495,24 @@ export function removeCartItem(input: {
   itemId: string;
   expectedVersion: number;
 }): ServerResult {
-  const serverNowMs = getServerNowMs();
-  const serverTime = getServerTimeIso(serverNowMs);
-  const state = loadOrInitializeState();
-  if (syncExpirations(state, serverNowMs)) {
-    writeStorageRaw(JSON.stringify(state));
-  }
-
-  if (input.expectedVersion !== state.version) {
-    return conflictResponse(state, serverTime);
-  }
+  const { state, serverTime } = loadSyncedState();
+  if (input.expectedVersion !== state.version) return conflictResponse(state, serverTime);
 
   const targetIndex = state.cart.findIndex((item) => item.id === input.itemId);
   if (targetIndex === -1) {
     return {
       status: 404,
-      body: {
-        error: 'Cart item not found.',
-        code: 'NOT_FOUND',
-        serverTime,
-      },
+      body: { error: 'Cart item not found.', code: 'NOT_FOUND', serverTime },
     };
   }
 
   state.cart.splice(targetIndex, 1);
   state.version += 1;
-  writeStorageRaw(JSON.stringify(state));
+  saveState(state);
 
   return {
     status: 200,
-    body: {
-      removedItemId: input.itemId,
-      cartItems: activeItemsOf(state),
-      remainingStock: computeRemainingStock(state),
-      version: state.version,
-      serverTime,
-    },
+    body: snapshotBody(state, serverTime, { removedItemId: input.itemId }),
   };
 }
 
@@ -631,56 +522,31 @@ export function checkoutCart(input: {
   idempotencyKey: string;
   expectedVersion: number;
 }): ServerResult {
-  const serverNowMs = getServerNowMs();
-  const serverTime = getServerTimeIso(serverNowMs);
-  const state = loadOrInitializeState();
-  const expiredChanged = syncExpirations(state, serverNowMs);
-
-  const cached = state.idempotency[input.idempotencyKey];
-  if (cached) {
-    if (expiredChanged) {
-      writeStorageRaw(JSON.stringify(state));
-    }
-    return {
-      status: cached.status,
-      body: { ...cached.body, serverTime },
-    };
-  }
-
-  if (expiredChanged) {
-    writeStorageRaw(JSON.stringify(state));
-  }
-
-  if (input.expectedVersion !== state.version) {
-    return conflictResponse(state, serverTime);
-  }
+  const { state, serverTime } = loadSyncedState();
+  const cached = replayIdempotent(state, input.idempotencyKey, serverTime);
+  if (cached) return cached;
+  if (input.expectedVersion !== state.version) return conflictResponse(state, serverTime);
 
   const activeItems = activeItemsOf(state);
   if (activeItems.length === 0) {
     return {
       status: 422,
-      body: {
+      body: snapshotBody(state, serverTime, {
         error: 'No active cart reservations to checkout.',
         code: 'EMPTY_CART',
-        cartItems: [],
-        remainingStock: computeRemainingStock(state),
-        version: state.version,
-        serverTime,
-      },
+      }),
     };
   }
 
-  // Convert reserved ingredients into permanently sold stock atomically
   const additionalSold = sumActiveCartUsage(activeItems, MENU_FIXTURE.groups);
-
-  for (const [ingredientId, qtySold] of Object.entries(additionalSold)) {
-    const totalSold = (state.soldStock[ingredientId] ?? 0) + qtySold;
-    const maxStock = MENU_FIXTURE.initialStock[ingredientId] ?? 0;
+  for (const [ingId, qtySold] of Object.entries(additionalSold)) {
+    const totalSold = (state.soldStock[ingId] ?? 0) + qtySold;
+    const maxStock = MENU_FIXTURE.initialStock[ingId] ?? 0;
     if (totalSold > maxStock) {
       return {
         status: 422,
         body: {
-          error: `Short: ${totalSold - maxStock} ${ingredientId}`,
+          error: `Short: ${totalSold - maxStock} ${ingId}`,
           code: 'INSUFFICIENT_STOCK',
           remainingStock: computeRemainingStock(state),
           serverTime,
@@ -689,15 +555,11 @@ export function checkoutCart(input: {
     }
   }
 
-  for (const [ingredientId, qtySold] of Object.entries(additionalSold)) {
-    state.soldStock[ingredientId] = (state.soldStock[ingredientId] ?? 0) + qtySold;
+  for (const [ingId, qtySold] of Object.entries(additionalSold)) {
+    state.soldStock[ingId] = (state.soldStock[ingId] ?? 0) + qtySold;
   }
 
-  const normalizedCoupon =
-    input.couponCode && input.couponCode.trim().length > 0
-      ? input.couponCode.trim()
-      : null;
-
+  const normalizedCoupon = input.couponCode?.trim() || null;
   const pricing = priceCart(
     activeItems,
     MENU_FIXTURE,
@@ -705,7 +567,6 @@ export function checkoutCart(input: {
     serverTime,
     normalizedCoupon,
   );
-
   const lines: StoredOrderLine[] = activeItems.map((item) => {
     const { unitPricePoisha } = priceItemUnit(item.config, MENU_FIXTURE);
     return {
@@ -729,31 +590,14 @@ export function checkoutCart(input: {
   state.cart = [];
   state.version += 1;
 
-  const responseBody: Record<string, unknown> = {
-    order,
-    cartItems: [],
-    remainingStock: computeRemainingStock(state),
-    version: state.version,
-    serverTime,
-  };
-
-  state.idempotency[input.idempotencyKey] = {
-    status: 201,
-    body: responseBody,
-  };
-  writeStorageRaw(JSON.stringify(state));
+  const responseBody = snapshotBody(state, serverTime, { order });
+  state.idempotency[input.idempotencyKey] = { status: 201, body: responseBody };
+  saveState(state);
 
   return { status: 201, body: responseBody };
 }
 
 export function getOrders(): ServerResult {
-  const serverTime = getServerTimeIso();
-  const state = loadOrInitializeState();
-  return {
-    status: 200,
-    body: {
-      orders: state.orders,
-      serverTime,
-    },
-  };
+  const { state, serverTime } = loadSyncedState();
+  return { status: 200, body: { orders: state.orders, serverTime } };
 }
