@@ -1,9 +1,9 @@
+import { sumActiveCartUsage } from '../engines/stockEngine';
 import type {
   CartItemReservation,
   IngredientId,
   ItemConfig,
   MenuFixture,
-  OptionId,
 } from '../types/domain';
 
 const DRAFT_STORAGE_KEY = 'devs_stream_breakfast_draft_v1';
@@ -63,27 +63,10 @@ export function computePoolAfterSold(
   activeItems: CartItemReservation[],
   menu: MenuFixture,
 ): Record<IngredientId, number> {
-  const optionIngredients: Record<OptionId, Record<IngredientId, number>> = {};
-  for (const group of menu.groups) {
-    for (const option of group.options) {
-      optionIngredients[option.id] = option.ingredients;
-    }
-  }
-
+  const reserved = sumActiveCartUsage(activeItems, menu.groups);
   const pool = { ...remainingStock };
-  for (const item of activeItems) {
-    if (item.status !== 'active') continue;
-    for (const selections of Object.values(item.config)) {
-      if (!selections) continue;
-      for (const [optId, qty] of Object.entries(selections)) {
-        if (qty <= 0) continue;
-        const ingredients = optionIngredients[optId];
-        if (!ingredients) continue;
-        for (const [ingId, perUnit] of Object.entries(ingredients)) {
-          pool[ingId] = (pool[ingId] ?? 0) + perUnit * qty * item.quantity;
-        }
-      }
-    }
+  for (const [ingId, qty] of Object.entries(reserved)) {
+    pool[ingId] = (pool[ingId] ?? 0) + qty;
   }
   return pool;
 }

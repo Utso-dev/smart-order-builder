@@ -55,6 +55,23 @@ function accumulateConfigUsage(
 }
 
 /**
+ * Sums ingredient usage across all active cart reservations.
+ */
+export function sumActiveCartUsage(
+  activeCartItems: CartItemReservation[],
+  groups: OptionGroup[],
+): Record<IngredientId, number> {
+  const { optionById } = buildOptionRegistry(groups);
+  const used: Record<IngredientId, number> = {};
+  for (const item of activeCartItems) {
+    if (item.status === 'active') {
+      accumulateConfigUsage(item.config, item.quantity, optionById, used);
+    }
+  }
+  return used;
+}
+
+/**
  * Evaluates shared ingredient availability across active cart reservations and
  * the current configuration scaled by itemQuantity.
  */

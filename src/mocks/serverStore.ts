@@ -1,6 +1,6 @@
 import { priceCart, priceItemUnit } from '../engines/pricingEngine';
 import { validate } from '../engines/rulesEngine';
-import { evaluateStock } from '../engines/stockEngine';
+import { evaluateStock, sumActiveCartUsage } from '../engines/stockEngine';
 import type {
   CartItemReservation,
   IngredientId,
@@ -246,31 +246,11 @@ function computeRemainingStock(
   state: PersistedServerState,
 ): Record<IngredientId, number> {
   const availableAfterSold = getAvailableAfterSold(state.soldStock);
-  const optionIngredients: Record<OptionId, Record<IngredientId, number>> = {};
-
-  for (const group of MENU_FIXTURE.groups) {
-    for (const option of group.options) {
-      optionIngredients[option.id] = option.ingredients;
-    }
-  }
-
+  const reserved = sumActiveCartUsage(state.cart, MENU_FIXTURE.groups);
   const remaining = { ...availableAfterSold };
-  for (const item of state.cart) {
-    if (item.status !== 'active') continue;
-    for (const groupSelections of Object.values(item.config)) {
-      if (!groupSelections) continue;
-      for (const [optionId, qty] of Object.entries(groupSelections)) {
-        if (qty <= 0) continue;
-        const ingredients = optionIngredients[optionId];
-        if (!ingredients) continue;
-        for (const [ingredientId, perUnit] of Object.entries(ingredients)) {
-          remaining[ingredientId] = Math.max(
-            0,
-            (remaining[ingredientId] ?? 0) - perUnit * qty * item.quantity,
-          );
-        }
-      }
-    }
+
+  for (const [ingredientId, usedQty] of Object.entries(reserved)) {
+    remaining[ingredientId] = Math.max(0, (remaining[ingredientId] ?? 0) - usedQty);
   }
 
   return remaining;
@@ -691,28 +671,7 @@ export function checkoutCart(input: {
   }
 
   // Convert reserved ingredients into permanently sold stock atomically
-  const optionIngredients: Record<OptionId, Record<IngredientId, number>> = {};
-  for (const group of MENU_FIXTURE.groups) {
-    for (const option of group.options) {
-      optionIngredients[option.id] = option.ingredients;
-    }
-  }
-
-  const additionalSold: Record<IngredientId, number> = {};
-  for (const item of activeItems) {
-    for (const groupSelections of Object.values(item.config)) {
-      if (!groupSelections) continue;
-      for (const [optionId, qty] of Object.entries(groupSelections)) {
-        if (qty <= 0) continue;
-        const ingredients = optionIngredients[optionId];
-        if (!ingredients) continue;
-        for (const [ingredientId, perUnit] of Object.entries(ingredients)) {
-          additionalSold[ingredientId] =
-            (additionalSold[ingredientId] ?? 0) + perUnit * qty * item.quantity;
-        }
-      }
-    }
-  }
+  const additionalSold = sumActiveCartUsage(activeItems, MENU_FIXTURE.groups);
 
   for (const [ingredientId, qtySold] of Object.entries(additionalSold)) {
     const totalSold = (state.soldStock[ingredientId] ?? 0) + qtySold;
